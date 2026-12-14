@@ -53,9 +53,9 @@ local pinned: string? = nil
 -- stored: "close" for an objective's tabs, from its bar or from the done notice, "done_tabs" for
 -- the header's "Close n done tabs" (D11), "reopen" for a done objective's box, asked in its bar
 -- (reopen-done-objectives, D1), and "tab" for a tab's trash icon, asked in its header, with the tab
--- id (close-tab-from-node, D3). Any other click ends it.
-type Confirm = { kind: string, id: string?, where: string? }
-local confirm: Confirm? = nil
+-- id (close-tab-from-node, D3). Batch Delete and Remove hold the exact ids being confirmed.
+local confirm: View.Confirm? = nil
+local batch: View.Batch? = nil
 
 -- The pane that had focus when the graph was last opened fresh (design P5); never stored.
 local origin: number? = nil
@@ -108,6 +108,8 @@ end
 local function build(cx: WindowCx): View.Built
 	local state = Store.read()
 	if page == "settings" then
+		batch = nil
+		confirm = nil
 		-- The settings page reads no window model and no agents (design D6). Its rows show the keys
 		-- layered from the user's keybinds, which hold at once after a write (task 5.2).
 		local built = View.build_settings(state, Keys.in_effect(cx.settings:keybinds()))
@@ -165,6 +167,11 @@ local function build(cx: WindowCx): View.Built
 		pinned = pinned,
 		search = search,
 	})
+	batch = built.batch
+	if built.batch_changed then
+		confirm = nil
+		selection_changed(cx)
+	end
 	if built.due == 0 then
 		reviewing = false
 	end
@@ -964,6 +971,20 @@ function M.action(ev: CanvasAction, cx: WindowCx)
 		end
 		Selection.only(objectives, nil)
 		Selection.only(tab_picks, nil)
+	elseif act == "batch_complete" or act == "batch_delete" or act == "batch_remove" then
+		local shown = batch
+		if shown ~= nil then
+			local targets = if act == "batch_remove" then shown.done else shown.open
+			if act == "batch_complete" then
+				apply_batch(cx, act, targets)
+			elseif targets.count > 0 then
+				confirm = { kind = act, targets = targets }
+			end
+		end
+	elseif act == "batch_confirm" then
+		if asked ~= nil and asked.targets ~= nil then
+			apply_batch(cx, asked.kind, asked.targets)
+		end
 	elseif act == "lift" then
 		-- The grip lifts its node; the lifted node's grip puts it back. A move works on the stored
 		-- order, so any lift ends the pin (pin-new-objective, D2).

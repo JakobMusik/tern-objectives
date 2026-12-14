@@ -14,6 +14,9 @@ local Keys = require("./keys")
 
 local M = {}
 
+export type Batch = { open: Store.Targets, done: Store.Targets }
+export type Confirm = { kind: string, id: string?, where: string?, targets: Store.Targets? }
+
 export type Ui = {
 	objective_picks: Selection.Column<string>,
 	tab_picks: Selection.Column<number>,
@@ -42,7 +45,7 @@ export type Ui = {
 	-- "close" for an objective's tabs, asked in its bar or in the done notice, "done_tabs" (D11),
 	-- "reopen" for a done objective, asked in its bar (reopen-done-objectives, D1), or "tab" for one
 	-- tab's trash icon, asked in its header, with the tab id (close-tab-from-node, D3).
-	confirm: { kind: string, id: string?, where: string? }?,
+	confirm: Confirm?,
 	-- While badge clicks hold the order (sort-by-priority, design D3): the priority each open objective
 	-- had at the first of them, which the sorted order keeps using until the hold ends.
 	held: { [string]: number }?,
@@ -599,8 +602,64 @@ local function ghost(id: number, snap: Store.TabSnap?, status: string): Model.Ta
 	}
 end
 
+-- Only listed, selected objectives participate. Keep these sets separate from the mutable
+-- selection so an outstanding question can never silently switch targets on a live refresh.
+local function batch_of(picked: { [string]: Store.Objective }): Batch
+	local batch: Batch = { open = { ids = {}, count = 0 }, done = { ids = {}, count = 0 } }
+	for id, o in picked do
+		local group = if o.done then batch.done else batch.open
+		group.ids[id] = true
+		group.count += 1
+	end
+	return batch
+end
+
+local function same_targets(a: Store.Targets, b: Store.Targets): boolean
+	if a.count ~= b.count then
+		return false
+	end
+	for id in a.ids do
+		if not b.ids[id] then
+			return false
+		end
+	end
+	return true
+end
+
+local function batch_bar(batch: Batch, asking: string?): Node
+	local open, done = batch.open.count, batch.done.count
+	local kids: { Node } = {}
+	local function button(key: string, label: string, action: string, style: string)
+		table.insert(kids, span("ob-btn ob-batch-" .. key .. " " .. style, label, {
+			key = key, actions = { click = action .. "=" },
+		}))
+	end
+	if asking ~= nil then
+		local remove = asking == "batch_remove"
+		local verb = if remove then "Remove" else "Delete"
+		local n = if remove then done else open
+		local text = verb .. " " .. plural(n, if remove then "done objective" else "open objective")
+			.. (if n == 1 then " and its links?" else " and their links?")
+		table.insert(kids, span("ob-batch-label", text, { key = "question" }))
+		button("confirm", verb, "batch_confirm", "ob-batch-danger")
+		button("cancel", "Cancel", "cfx", "ob-btn-quiet")
+	else
+		table.insert(kids, span("ob-batch-label", (open + done) .. " selected", { key = "count" }))
+		if open > 0 then
+			button("complete", "Complete " .. open .. " open", "batch_complete", "ob-btn-primary")
+			button("delete", "Delete " .. open .. " open", "batch_delete", "ob-batch-danger")
+		end
+		if done > 0 then
+			button("remove", "Remove " .. done .. " done", "batch_remove", "ob-batch-danger")
+		end
+	end
+	return el("div", { class = "ob-batch", key = "batch" }, kids)
+end
+
 export type Built = {
 	view: Node,
+	batch: Batch?,
+	batch_changed: boolean?,
 	css: string,
 	closed: { number }, -- linked closed tabs shown
 	-- The live tabs shown that only done objectives link: "Close n done tabs" closes them
@@ -1343,15 +1402,29 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 	}))
 	table.insert(head, span("ob-btn ob-btn-primary", "＋ New objective", { key = "new", actions = { click = "new=" } }))
 
-	local view = el("div", { class = "ob-root", key = "root", actions = { click = "bg=" } }, {
-		el("div", { class = "ob-head", key = "head" }, head),
-		el("div", { class = "ob-graph", key = "graph" }, {
-			el("div", { class = "ob-col ob-col-l", key = "l" }, left_kids),
-			el("div", { class = "ob-gap", key = "gap" }, gap_kids),
-			el("div", { class = "ob-col ob-col-r", key = "r" }, right_kids),
-		}),
-	})
-	return { view = view, css = css, closed = closed, done_tabs = done_tabs, due = #due_list }
+	local batch = if next(objective_picks.extra) ~= nil then batch_of(picked) else nil
+	local question = ui_state.confirm
+	local asking: string? = nil
+	local changed = false
+	if question ~= nil and question.targets ~= nil then
+		local current = if batch == nil then nil elseif question.kind == "batch_remove" then batch.done else batch.open
+		if current ~= nil and same_targets(question.targets, current) then
+			asking = question.kind
+		else
+			changed = true
+		end
+	end
+	local kids = { el("div", { class = "ob-head", key = "head" }, head) }
+	if batch ~= nil then
+		table.insert(kids, batch_bar(batch, asking))
+	end
+	table.insert(kids, el("div", { class = "ob-graph", key = "graph" }, {
+		el("div", { class = "ob-col ob-col-l", key = "l" }, left_kids),
+		el("div", { class = "ob-gap", key = "gap" }, gap_kids),
+		el("div", { class = "ob-col ob-col-r", key = "r" }, right_kids),
+	}))
+	local view = el("div", { class = "ob-root", key = "root", actions = { click = "bg=" } }, kids)
+	return { view = view, css = css, closed = closed, done_tabs = done_tabs, due = #due_list, batch = batch, batch_changed = changed }
 end
 
 -- A segmented choice of the settings page: `options` are {value, label}; `act` takes the value.

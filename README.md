@@ -61,6 +61,18 @@ The first node you select in each column is the **primary**, marked by a thicker
 
 Every line touching a selected node stands out. Unselected objectives linked to any selected tab are tinted, including listed done objectives. With nothing selected outside review mode, the graph highlights the opening tab's links to open objectives instead.
 
+### Acting on several objectives
+
+Select two or more objectives to show the batch bar above the graph. Each button counts only the selected objectives it can change. For example, with two open objectives and one done:
+
+- **Complete 2 open** marks both open objectives done, keeping their links and starting or continuing each review schedule.
+- **Delete 2 open** deletes those two objectives and their links.
+- **Remove 1 done** removes just the completed objective and its links. Remove works in review mode too.
+
+Delete and Remove ask once before acting. **Undo** in the header reverses the whole batch for up to 10 seconds, until you click elsewhere or close the graph. Affected objectives leave the selection. Selected tabs and tinted neighbours don't count, and no batch action closes tabs.
+
+Only the batch bar acts on several objectives. A node's own checkbox, trash icon or **Delete** button still affects just that objective.
+
 ### Search
 
 To find objectives, click **Search** (the magnifier in the header) or press ⌃⌥F, and type a few words: the graph then lists only the objectives, open and done, whose title, side note or tags hold every one of them, ignoring the case of the letters A to Z; `#web` finds the tag. A chip in the header shows the search: click it to change the search, or its **×** to end it. The scope and tag filters still apply, the tabs stay listed, and **Review (n)** counts only what matches. Starting a search clears selected objectives but keeps selected tabs. An objective you create or select while searching stays listed while it is primary. Each time you open the graph, there is no search.
