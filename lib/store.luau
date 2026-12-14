@@ -574,55 +574,62 @@ function M.move(id: string, target: string, where: string): boolean
 	return moved
 end
 
--- What Undo needs to put an objective back as it was (review-done-objectives, design D2): the record
--- before the change, its place in the list, and what was removed with it.
-export type Saved = {
-	kind: string, -- "done" or "removed"
-	record: Objective,
-	index: number,
+-- Frozen ids behind a displayed action, never titles or display positions (batch-objective-actions D3).
+export type Targets = { ids: { [string]: boolean }, count: number }
+
+type Completed = {
+	kind: "done",
+	at: number,
+	count: number,
+	reviews: { [string]: { before: Review.Schedule?, after: Review.Schedule } },
+}
+
+type Removed = {
+	kind: "removed",
+	ids: { [string]: boolean },
+	items: { { index: number, record: Objective } },
 	tabs: { [string]: TabSnap },
 	agents: { [string]: AgentSession },
 }
 
--- A shallow copy. Stored values come from JSON with protected metatables, which `table.clone`
--- refuses (task 1.2).
-local function copy(t: { [any]: any }): { [any]: any }
-	local c = {}
-	for k, v in t do
-		c[k] = v
-	end
-	return c
-end
+export type Saved = Completed | Removed
 
-local function copy_objective(o: Objective): Objective
-	local c = copy(o) :: Objective
-	c.tags = array(copy(o.tags) :: any)
-	c.tabs = array(copy(o.tabs) :: any)
-	if o.review ~= nil then
-		c.review = copy(o.review) :: any
-	end
-	return c
-end
-
--- Marks an open objective done on `day`: a fresh review schedule, or the one it kept when it was
--- reopened, carried on (reopen-done-objectives, design D3). Returns what Undo needs, or nil when the
--- objective is gone or already done.
-function M.mark_done(id: string, day: Dates.Day): Saved?
-	local saved: Saved? = nil
-	M.mutate(function(s)
-		for i, o in s.objectives do
-			if o.id == id then
-				if o.done then
-					return false
-				end
-				saved = { kind = "done", record = copy_objective(o), index = i, tabs = {}, agents = {} }
-				o.done = true
-				o.done_at = os.time()
-				o.review = if type(o.review) == "table" then Review.resume(o.review, day) else Review.start(day)
-				return true
+-- Validate the entire set on the fresh read before touching a single record. The indices are in
+-- stored order, even for a range selected backwards under a different sort.
+local function locate(s: State, targets: Targets, done: boolean): { number }?
+	local indices: { number } = {}
+	for i, o in s.objectives do
+		if targets.ids[o.id] then
+			if o.done ~= done then
+				return nil
 			end
+			table.insert(indices, i)
 		end
-		return false
+	end
+	return if #indices > 0 and #indices == targets.count then indices else nil
+end
+
+function M.mark_done(targets: Targets): Completed?
+	local saved: Completed? = nil
+	M.mutate(function(s)
+		local indices = locate(s, targets, false)
+		if indices == nil then
+			return false
+		end
+		local at = os.time()
+		local day = Dates.day_of(at)
+		local change: Completed = { kind = "done", at = at, count = #indices, reviews = {} }
+		for _, i in indices do
+			local o = s.objectives[i]
+			local before = o.review
+			local after = if before ~= nil then Review.resume(before, day) else Review.start(day)
+			change.reviews[o.id] = { before = before, after = after }
+			o.done = true
+			o.done_at = at
+			o.review = after
+		end
+		saved = change
+		return true
 	end)
 	return saved
 end
@@ -714,82 +721,131 @@ function M.add_tag(id: string, tag: string): boolean
 	end)
 end
 
--- Drops snapshots of tabs no objective links any more.
-local function drop_orphans(s: State)
+-- Check the final survivors once. When erasing objectives, save each lost snapshot and its
+-- chat references before the next render drops orphan sessions.
+local function drop_orphans(s: State, removed: Removed?)
 	local linked: { [string]: boolean } = {}
 	for _, o in s.objectives do
 		for _, tab in o.tabs do
 			linked[tostring(tab)] = true
 		end
 	end
-	for key in s.tabs do
+	for key, snap in s.tabs do
 		if not linked[key] then
+			if removed ~= nil then
+				removed.tabs[key] = snap
+				for _, p in snap.panes do
+					local pane = tostring(p.pane)
+					if s.agents[pane] ~= nil then
+						removed.agents[pane] = s.agents[pane]
+					end
+				end
+			end
 			s.tabs[key] = nil
 		end
 	end
 end
 
--- Removes an objective at once, with its links: a done one's trash icon, or Delete in an open one's
--- action bar (custom-order-and-direct-controls, design D3). Returns what Undo needs: the record, its
--- place, and the snapshots and saved sessions that went with it; nil when it is gone.
-function M.remove(id: string): Saved?
-	local saved: Saved? = nil
+-- Delete requires open records; Remove requires done ones. Compact in place instead of shifting
+-- the tail once per removed record.
+function M.remove(targets: Targets, done: boolean): Removed?
+	local saved: Removed? = nil
 	M.mutate(function(s)
-		for i, o in s.objectives do
-			if o.id == id then
-				local before = copy(s.tabs) :: { [string]: TabSnap }
-				table.remove(s.objectives, i)
-				drop_orphans(s)
-				local tabs: { [string]: TabSnap } = {}
-				local agents: { [string]: AgentSession } = {}
-				for key, snap in before do
-					if s.tabs[key] == nil then
-						tabs[key] = snap
-						-- The next render drops these sessions with their snapshot; Undo brings both back.
-						for _, p in snap.panes do
-							local a = s.agents[tostring(p.pane)]
-							if a ~= nil then
-								agents[tostring(p.pane)] = a
-							end
-						end
-					end
-				end
-				saved = { kind = "removed", record = o, index = i, tabs = tabs, agents = agents }
-				return true
+		local indices = locate(s, targets, done)
+		if indices == nil then
+			return false
+		end
+		local change: Removed = { kind = "removed", ids = targets.ids, items = {}, tabs = {}, agents = {} }
+		local list = s.objectives
+		local dest = indices[1]
+		for i = dest, #list do
+			local o = list[i]
+			if targets.ids[o.id] then
+				table.insert(change.items, { index = i, record = o })
+			else
+				list[dest] = o
+				dest += 1
 			end
 		end
-		return false
+		for _ = dest, #list do
+			table.remove(list)
+		end
+		drop_orphans(s, change)
+		saved = change
+		return true
 	end)
 	return saved
 end
 
--- Undo: puts the saved record back in its place, replacing the one with its id if there is one, and
--- the snapshots and sessions that went with it where they are missing.
-function M.restore(saved: Saved)
-	M.mutate(function(s)
-		local at: number? = nil
-		for i, o in s.objectives do
-			if o.id == saved.record.id then
-				at = i
+local function same_review(a: Review.Schedule?, b: Review.Schedule): boolean
+	return a ~= nil and a.due == b.due and a.interval == b.interval and a.ease == b.ease and a.reps == b.reps
+end
+
+local function undo_done(s: State, saved: Completed): boolean
+	local found: { Objective } = {}
+	for _, o in s.objectives do
+		local change = saved.reviews[o.id]
+		if change ~= nil then
+			if not o.done or o.done_at ~= saved.at or not same_review(o.review, change.after) then
+				return false
 			end
+			table.insert(found, o)
 		end
-		if at ~= nil then
-			s.objectives[at] = saved.record
+	end
+	if #found ~= saved.count then
+		return false
+	end
+	-- A note or link edited in another window since completion is still current.
+	for _, o in found do
+		o.done = false
+		o.done_at = nil
+		o.review = saved.reviews[o.id].before
+	end
+	return true
+end
+
+local function undo_removed(s: State, saved: Removed): boolean
+	local list = s.objectives
+	for _, o in list do
+		if saved.ids[o.id] then
+			return false
+		end
+	end
+	-- Merge backwards so unread survivors aren't overwritten. If other records have since gone,
+	-- restore positions beyond the new end together at the tail, in their original order.
+	local n = #saved.items
+	for i = #list + n, 1, -1 do
+		if n == 0 then
+			break
+		end
+		local item = saved.items[n]
+		if item.index >= i then
+			list[i] = item.record
+			n -= 1
 		else
-			table.insert(s.objectives, math.clamp(saved.index, 1, #s.objectives + 1), saved.record)
+			list[i] = list[i - n]
 		end
-		for key, snap in saved.tabs do
-			if s.tabs[key] == nil then
-				s.tabs[key] = snap
-			end
+	end
+	for key, snap in saved.tabs do
+		if s.tabs[key] == nil then
+			s.tabs[key] = snap
 		end
-		for key, a in saved.agents do
-			if s.agents[key] == nil then
-				s.agents[key] = a
-			end
+	end
+	for key, agent in saved.agents do
+		if s.agents[key] == nil then
+			s.agents[key] = agent
 		end
-		return true
+	end
+	return true
+end
+
+function M.restore(saved: Saved): boolean
+	local restored = false
+	M.mutate(function(s)
+		restored = if saved.kind == "done" then undo_done(s, saved) else undo_removed(s, saved)
+		return restored
 	end)
+	return restored
 end
 
 -- ---- tab links ----
@@ -803,7 +859,7 @@ function M.toggle_link(id: string, tab: number, facts: TabFacts?, window: string
 		local idx = table.find(o.tabs, tab)
 		if idx ~= nil then
 			table.remove(o.tabs, idx)
-			drop_orphans(s)
+			drop_orphans(s, nil)
 			result = "unlinked"
 		else
 			table.insert(o.tabs, tab)

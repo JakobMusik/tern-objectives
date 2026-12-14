@@ -30,6 +30,17 @@ local function promote<T>(column: Column<T>)
 	end
 end
 
+-- Subtract a successful batch before the redraw can move completed nodes into Done.
+function M.discard<T>(column: Column<T>, ids: { [T]: boolean })
+	for id in ids do
+		column.extra[id] = nil
+	end
+	local primary = column.primary
+	if primary ~= nil and ids[primary] then
+		promote(column)
+	end
+end
+
 function M.click<T>(column: Column<T>, id: T, shift: boolean, meta: boolean)
 	local primary = column.primary
 	if primary == nil then

@@ -100,6 +100,10 @@ local function toast_gone(cx: WindowCx)
 	cx:toast("info", "That objective no longer exists")
 end
 
+local function selection_changed(cx: WindowCx)
+	cx:toast("info", "Selection changed. Check the selected objectives and try again.")
+end
+
 -- Builds the view for the current state, refreshing tab snapshots and the edge sheet on the way.
 local function build(cx: WindowCx): View.Built
 	local state = Store.read()
@@ -896,6 +900,30 @@ end
 
 -- ---- clicks ----
 
+local function single(id: string): Store.Targets
+	return { ids = { [id] = true }, count = 1 }
+end
+
+local function apply_batch(cx: WindowCx, kind: string, targets: Store.Targets)
+	local saved: Store.Saved?
+	local label: string
+	if kind == "batch_complete" then
+		saved = Store.mark_done(targets)
+		label = "Completed " .. plural(targets.count, "open objective")
+	else
+		local done = kind == "batch_remove"
+		saved = Store.remove(targets, done)
+		label = if done then "Removed " .. plural(targets.count, "done objective")
+			else "Deleted " .. plural(targets.count, "open objective")
+	end
+	if saved == nil then
+		selection_changed(cx)
+		return
+	end
+	Selection.discard(objectives, targets.ids)
+	offer_undo(label, saved, nil)
+end
+
 function M.action(ev: CanvasAction, cx: WindowCx)
 	local act, value = ev.act, ev.value or ""
 	-- Any click ends a question asked in place; the answers act on the one they answer (D4).
@@ -952,28 +980,28 @@ function M.action(ev: CanvasAction, cx: WindowCx)
 			toast_gone(cx)
 		end
 	elseif act == "done" then
-		local saved = Store.mark_done(value, Dates.today())
-		if saved ~= nil then
-			-- D8: the notice offers to close the tabs that "Close linked tabs" would close.
-			local state = Store.read()
-			local o = Store.find(state, value)
-			local n = if o ~= nil then #(View.closable(state, Model.read(cx, Surface.find(cx)), o)) else 0
-			offer_undo("Marked done “" .. saved.record.title .. "”", saved, if n > 0 then { id = value, n = n } else nil)
-		elseif Store.find(Store.read(), value) == nil then
+		local saved = Store.mark_done(single(value))
+		local state = Store.read()
+		local o = Store.find(state, value)
+		if o == nil then
 			toast_gone(cx)
+		elseif saved ~= nil then
+			-- Only a single node's notice offers to close that objective's tabs.
+			local n = #View.closable(state, Model.read(cx, Surface.find(cx)), o)
+			offer_undo("Marked done “" .. o.title .. "”", saved, if n > 0 then { id = value, n = n } else nil)
 		end
 	elseif act == "rm" or act == "del" then
-		-- A done objective's trash icon, or Delete in an open one's action bar: removed at once, with
-		-- Undo (review design D7; custom-order-and-direct-controls D3).
-		local saved = Store.remove(value)
+		local saved = Store.remove(single(value), act == "rm")
 		if saved ~= nil then
-			offer_undo("Removed “" .. saved.record.title .. "”", saved)
+			offer_undo("Removed “" .. saved.items[1].record.title .. "”", saved)
 		elseif Store.find(Store.read(), value) == nil then
 			toast_gone(cx)
 		end
 	elseif act == "undo" then
 		if undo ~= nil then
-			Store.restore(undo.saved)
+			if not Store.restore(undo.saved) then
+				cx:toast("info", "Can't undo: an affected objective has changed.")
+			end
 			drop_undo()
 		end
 	elseif act == "close" then
