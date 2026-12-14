@@ -13,7 +13,7 @@ export type Edge = {
 	priority: number, -- 0..3
 	done: boolean, -- a done objective's line, drawn in Layout.done_color (linked-section D4)
 	dashed: boolean, -- closed or elsewhere tab
-	strong: boolean, -- the selected objective's, or one ending at the focus tab (highlight-origin-tab-links D3)
+	strong: boolean, -- either endpoint selected, or highlighted from the origin
 }
 
 local SCOPE = Layout.SCOPE
