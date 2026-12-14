@@ -22,7 +22,9 @@ Use the isolated Tern environment in `openspec/config.yaml` only. Keep test data
 
 ## 3. Package integration
 
-- [ ] 3.1 Set `plugin.toml` to 0.35.0 and verify an isolated local install and `tern plugin list` report a ready window plugin with zero blocks. Using the installed package in a clean fixture, capture `ctl shot batch_actions`, run each action and Undo via `ctl click`, and compare kv dumps. Stop the harness and run `openspec validate batch-objective-actions --strict`.
+- [x] 3.1 Set `plugin.toml` to 0.35.0 and verify an isolated local install and `tern plugin list` report a ready window plugin with zero blocks. Using the installed package in a clean fixture, capture `ctl shot batch_actions`, run each action and Undo via `ctl click`, and compare kv dumps. Stop the harness and run `openspec validate batch-objective-actions --strict`.
+
+  Result: a clean isolated installation reported `objectives 0.35.0`, zero blocks and `window ready`. `batch_actions` captured two open and two done selections. Each action on the installed package changed its two targets only, and each Undo restored the original ordered records and snapshots with the same focused pane and open tabs. Both headless harnesses stopped. Strict change validation passed.
 
 ## Workflow follow-up
 
