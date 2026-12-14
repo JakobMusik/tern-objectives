@@ -1,9 +1,10 @@
 --!strict
 -- Builds the graph's view tree and its edge sheet from the store, the window model and the VM's
--- UI state. Pure: no Tern calls.
+-- UI state. Reconciles the window's two selections as it builds the columns. No Tern calls.
 
 local Store = require("./store")
 local Model = require("./model")
+local Selection = require("./selection")
 local Layout = require("./layout")
 local Edges = require("./edges")
 local Dates = require("./dates")
@@ -14,9 +15,8 @@ local Keys = require("./keys")
 local M = {}
 
 export type Ui = {
-	selected: string?,
-	-- The selected tab (select-tab-nodes, design D1); it can be set along with `selected`.
-	selected_tab: number?,
+	objective_picks: Selection.Column<string>,
+	tab_picks: Selection.Column<number>,
 	-- The pane the graph was opened from (design P5).
 	origin: number?,
 	today: Dates.Day,
@@ -275,13 +275,16 @@ type QLink = { tab: number, label: string, on: boolean }
 -- focus tab (highlight-origin-tab-links, design D4). `sorting`: the sort method and the lifted
 -- objective's priority. `qlink`: its link button, while the right column shows the origin's tab.
 local function objective_node(o: Store.Objective, ui_state: Ui, first: string, title: { string }, mark: Mark?, review: boolean?, acts: Acts?, lit: boolean?, sorting: Sorting, qlink: QLink?): Node
-	local selected = ui_state.selected == o.id
+	local picks = ui_state.objective_picks
 	local cls = "ob-obj ob-o-" .. o.id .. first
 	if #title > 1 then
 		cls ..= " ob-n" .. #title
 	end
-	if selected then
+	if Selection.has(picks, o.id) then
 		cls ..= " ob-sel"
+		if o.id == picks.primary and next(picks.extra) ~= nil then
+			cls ..= " ob-primary"
+		end
 	end
 	if acts ~= nil then
 		cls ..= " ob-acts-on"
@@ -354,7 +357,7 @@ local function objective_node(o: Store.Objective, ui_state: Ui, first: string, t
 	-- 3em (creation-time-suffix D2).
 	local created = Dates.short(o.created)
 	local rows: { Node } = {}
-	-- Each line's text renames on a click (attention-marks-and-titles D2); beside it, the card selects.
+	-- Each line's text renames on a plain click; Shift and ⌘ select as on the card.
 	-- No `title` of its own, so hovering shows the card's tooltip with the whole title.
 	for i, line in title do
 		local row: { Node } = { span("ob-title", line, { key = "title", actions = { click = "ren=" .. o.id } }) }
@@ -423,10 +426,9 @@ type Link = { unlink: boolean, title: string }
 -- `resume`: a closed tab with a saved chat shows "Resume" (resume-omp-chats D4, resume-more-agents
 -- D6). `linked`: any objective links it. `asking`: its trash icon's question is open
 -- (close-tab-from-node, D3).
--- `mark`: a live tab's attention mark (search-and-tab-marks, D7). `chosen`: it is the selected tab
--- (select-tab-nodes, D6).
+-- `mark`: a live tab's attention mark (search-and-tab-marks, D7).
 -- `closing`: Close in the question on show would close this tab (mark-closing-tabs D1, D3, D4).
-local function tab_node(t: Model.Tab, status: string, first: string, linked_open: boolean, link: Link?, menu: { any }, ui_state: Ui, expanded: { [string]: boolean }, resume: boolean, linked: boolean, asking: boolean, mark: Mark?, chosen: boolean, closing: boolean): (Node, number)
+local function tab_node(t: Model.Tab, status: string, first: string, linked_open: boolean, link: Link?, menu: { any }, ui_state: Ui, expanded: { [string]: boolean }, resume: boolean, linked: boolean, asking: boolean, mark: Mark?, closing: boolean): (Node, number)
 	local live = status == "live"
 	local cls = "ob-tab ob-t-" .. t.id .. first
 	if status ~= "live" then
@@ -438,8 +440,12 @@ local function tab_node(t: Model.Tab, status: string, first: string, linked_open
 	if mark ~= nil and mark.kind ~= "working" then
 		cls ..= " ob-tatt-" .. mark.kind
 	end
-	if chosen then
+	local picks = ui_state.tab_picks
+	if Selection.has(picks, t.id) then
 		cls ..= " ob-tsel"
+		if t.id == picks.primary and next(picks.extra) ~= nil then
+			cls ..= " ob-primary"
+		end
 	end
 	if closing then
 		cls ..= " ob-tclosing"
@@ -601,13 +607,11 @@ export type Built = {
 	-- (custom-order-and-direct-controls, design D11).
 	done_tabs: { number },
 	due: number, -- done objectives due for review under the filters; 0 ends review mode
-	-- The selected tab when the right column shows it, else nil (select-tab-nodes, D1).
-	selected_tab: number?,
 }
 
 function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 	local view_state = state.view
-	local selected = ui_state.selected
+	local objective_picks, tab_picks = ui_state.objective_picks, ui_state.tab_picks
 
 	-- Link facts.
 	local linked_open: { [number]: boolean } = {}
@@ -647,11 +651,11 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 		if view_state.tag ~= nil and o.id ~= ui_state.pinned and table.find(o.tags, view_state.tag) == nil then
 			return false
 		end
-		-- The selected objective stays, so one created or renamed during a search stays in view (D3).
-		if words ~= nil and o.id ~= selected and not Store.matches(o, words) then
+		-- Only the primary stays through a search or scope mismatch.
+		if words ~= nil and o.id ~= objective_picks.primary and not Store.matches(o, words) then
 			return false
 		end
-		if view_state.scope == "session" and o.id ~= selected then
+		if view_state.scope == "session" and o.id ~= objective_picks.primary then
 			for _, tab in o.tabs do
 				if in_session[tab] then
 					return true
@@ -709,25 +713,28 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 			end
 		end
 	end
-	-- The selected objective when the left column lists it, as review mode, the open list and the open
-	-- Done group list them. Like the right column's tabs below, it is worked out before the left
-	-- column, which needs to know whether the selected tab is shown (select-tab-nodes, D2).
-	local sel_obj: Store.Objective? = nil
-	if selected ~= nil then
-		local lists: { { Store.Objective } } = if reviewing
-			then { due_list }
-			elseif view_state.done_open then { open_list, done_list }
-			else { open_list }
-		for _, list in lists do
+	-- Resolve the primary before grouping tabs or drawing any controls. A folded Done group and
+	-- objectives outside this review list aren't range targets (multi-select-graph-nodes, D3).
+	local picked: { [string]: Store.Objective } = {}
+	if objective_picks.primary ~= nil then
+		local function collect(list: { Store.Objective })
 			for _, o in list do
-				if o.id == selected then
-					sel_obj = o
+				if Selection.has(objective_picks, o.id) then
+					picked[o.id] = o
 				end
 			end
 		end
+		collect(if reviewing then due_list else open_list)
+		if not reviewing and view_state.done_open then
+			collect(done_list)
+		end
 	end
+	Selection.begin(objective_picks, picked)
+	local selected = objective_picks.primary
+	local sel_obj = if selected ~= nil then picked[selected] else nil
 
 	-- The origin's session comes first, and its tab first inside it (design R1).
+	local picked_tabs: { [number]: boolean } = {}
 	local placed: { { s: Model.Session, tabs: { Model.Tab } } } = {}
 	for _, s in win.sessions do
 		if view_state.scope == "all" or s.id == win.current then
@@ -736,6 +743,9 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 				table.insert(tabs, origin_tab)
 			end
 			for _, t in s.tabs do
+				if Selection.has(tab_picks, t.id) then
+					picked_tabs[t.id] = true
+				end
 				if t ~= origin_tab then
 					table.insert(tabs, t)
 				end
@@ -748,31 +758,26 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 			end
 		end
 	end
-	-- A closed tab only done objectives link shows only for the selected objective, for those review
-	-- mode lists (close-linked-tabs D6), or while it is the selected tab (select-tab-nodes, D2).
+	-- Closed tabs linked only by done objectives stay for any selected objective, every review
+	-- objective, or a selection of the tab itself.
 	local kept_closed: { [number]: boolean } = {}
-	if sel_obj ~= nil then
-		for _, tab in sel_obj.tabs do
+	for _, o in if reviewing then due_list else picked do
+		for _, tab in o.tabs do
 			kept_closed[tab] = true
 		end
-	end
-	if reviewing then
-		for _, o in due_list do
-			for _, tab in o.tabs do
-				kept_closed[tab] = true
-			end
-		end
-	end
-	if ui_state.selected_tab ~= nil then
-		kept_closed[ui_state.selected_tab] = true
 	end
 	local closed: { number } = {}
 	local elsewhere: { number } = {}
 	for tab, st in status_of do
-		if st == "closed" and (view_state.scope == "all" or in_session[tab]) and (linked_open[tab] or kept_closed[tab]) then
+		if st == "closed" and (view_state.scope == "all" or in_session[tab]) and (linked_open[tab] or kept_closed[tab] or Selection.has(tab_picks, tab)) then
 			table.insert(closed, tab)
 		elseif st == "elsewhere" and view_state.scope == "all" then
 			table.insert(elsewhere, tab)
+		else
+			continue
+		end
+		if Selection.has(tab_picks, tab) then
+			picked_tabs[tab] = true
 		end
 	end
 	local function by_place(a: number, b: number): boolean
@@ -786,33 +791,13 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 	end
 	table.sort(closed, by_place)
 	table.sort(elsewhere, by_place)
-	-- The selected tab, when the right column shows it (select-tab-nodes, D1, D2).
-	local sel_tab: number? = nil
-	local want = ui_state.selected_tab
-	if want ~= nil then
-		if table.find(closed, want) ~= nil or table.find(elsewhere, want) ~= nil then
-			sel_tab = want
-		end
-		for _, p in placed do
-			for _, t in p.tabs do
-				if t.id == want then
-					sel_tab = want
-				end
-			end
-		end
-	end
-	-- The focus tab: its lines are drawn strong and the objectives linking it tinted. The selected tab,
-	-- for every listed objective (select-tab-nodes, D3); else, with nothing selected, outside review
-	-- mode, the origin's tab when the right column shows it, for open objectives only
-	-- (highlight-origin-tab-links, design D2).
-	local focus_tab: number? = nil
-	local focus_done = false
-	if sel_tab ~= nil then
-		focus_tab, focus_done = sel_tab, true
-	elseif selected == nil and not reviewing and origin_tab ~= nil and (view_state.scope == "all" or origin_tab.session == win.current) then
-		focus_tab = origin_tab.id
-	end
-	-- The tab the nodes' link buttons toggle: the selected tab (select-tab-nodes, D5), else the
+	Selection.begin(tab_picks, picked_tabs)
+	local sel_tab = tab_picks.primary
+	-- Origin highlighting gives way to either selection and never includes done objectives.
+	local origin_focus = if selected == nil and sel_tab == nil and not reviewing and origin_tab ~= nil
+			and (view_state.scope == "all" or origin_tab.session == win.current)
+		then origin_tab.id else nil
+	-- The tab the nodes' link buttons toggle: the primary tab, else the
 	-- origin's tab while the right column shows it, whatever is selected (quick-link-button, design
 	-- D1). None while an objective is lifted, since the drop zones cover the nodes (D2). A closed or
 	-- other-window tab's label comes from its snapshot, as its node's does.
@@ -901,6 +886,7 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 	end
 	-- One objective node; its title lines set its height (attention-marks-and-titles D1).
 	local function add_node(o: Store.Objective, review: boolean?)
+		table.insert(objective_picks.order, o.id)
 		local first = Layout.first(left)
 		local title = Text.wrap(o.title, Layout.title.width, Layout.title.lines)
 		local acts: Acts? = nil
@@ -922,8 +908,15 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 			acts = { close = #tabs, kept = kept, ask = ask, names = if ask == "close" then quote_list(tab_labels(win, tabs)) else nil }
 		end
 		obj_cy[o.id] = Layout.add_obj(left, review, #title, acts ~= nil, acts ~= nil and acts.ask ~= nil)
-		-- The selected objective keeps its ring, untinted, while a tab is selected too (D3).
-		local lit = focus_tab ~= nil and o.id ~= selected and (focus_done or not o.done) and table.find(o.tabs, focus_tab) ~= nil
+		local lit = false
+		if not picked[o.id] and (sel_tab ~= nil or (origin_focus ~= nil and not o.done)) then
+			for _, tab in o.tabs do
+				if picked_tabs[tab] or tab == origin_focus then
+					lit = true
+					break
+				end
+			end
+		end
 		local qlink: QLink? = nil
 		if quick_tab ~= nil then
 			qlink = { tab = quick_tab.id, label = quick_tab.label, on = table.find(o.tabs, quick_tab.id) ~= nil }
@@ -1016,6 +1009,7 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 	local done_tabs: { number } = {}
 	local done_labels: { string } = {}
 	local function add_tab(t: Model.Tab, status: string)
+		table.insert(tab_picks.order, t.id)
 		local first = Layout.first(right)
 		local link = link_of(t.id)
 		local resume = false
@@ -1037,7 +1031,7 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 		-- A live tab only done objectives link joins "Close n done tabs" (D11).
 		local done_only = status == "live" and linked_done[t.id] == true and not linked_open[t.id]
 		local closes = status == "live" and closing[t.id] == true
-		local node, details = tab_node(t, status, first, linked_open[t.id] == true, link, menu_of(t.id), ui_state, view_state.expanded, resume, linked, asking, mark, t.id == sel_tab, closes)
+		local node, details = tab_node(t, status, first, linked_open[t.id] == true, link, menu_of(t.id), ui_state, view_state.expanded, resume, linked, asking, mark, closes)
 		-- The foot row: "Go to tab" on every live tab, and the link bar while an objective is selected.
 		tab_cy[t.id] = Layout.add_tab(right, #t.rows, details, status == "live" or link ~= nil)
 		table.insert(right_kids, node)
@@ -1191,23 +1185,23 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 		place(nil, "")
 	end
 
-	-- Edges: open objectives' lines outside review mode, and the selected objective's when it is done,
-	-- in review mode too (linked-section D4). Strong: the selected objective's, or those ending at the
-	-- focus tab (highlight-origin-tab-links, design D3). A selected tab also gets a line from each
-	-- listed done objective linking it, and only that one of its lines (select-tab-nodes, D4).
+	-- Visit each link once, even when both ends are selected. Done objectives only contribute
+	-- highlighted links, including in review mode (multi-select-graph-nodes, D5).
 	local edges: { Edges.Edge } = {}
 	local function add_edges(o: Store.Objective)
 		local from = obj_cy[o.id]
+		local chosen = picked[o.id] ~= nil
 		for _, tab in o.tabs do
 			local to = tab_cy[tab]
-			if from ~= nil and to ~= nil then
+			local strong = chosen or picked_tabs[tab] == true or (not o.done and tab == origin_focus)
+			if to ~= nil and (not o.done or strong) then
 				table.insert(edges, {
 					from = from,
 					to = to,
 					priority = o.priority,
 					done = o.done,
 					dashed = status_of[tab] ~= "live",
-					strong = o.id == selected or (focus_tab ~= nil and tab == focus_tab),
+					strong = strong,
 				})
 			end
 		end
@@ -1217,23 +1211,10 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 			add_edges(o)
 		end
 	end
-	if sel_obj ~= nil and sel_obj.done then
-		add_edges(sel_obj)
-	end
-	if sel_tab ~= nil then
-		local to = tab_cy[sel_tab]
-		for _, o in (if reviewing then due_list else done_list) :: { Store.Objective } do
-			local from = obj_cy[o.id]
-			-- A selected done objective's lines all come from add_edges above (D4).
-			if from ~= nil and to ~= nil and o.id ~= selected and table.find(o.tabs, sel_tab) ~= nil then
-				table.insert(edges, {
-					from = from,
-					to = to,
-					priority = o.priority,
-					done = true,
-					dashed = status_of[sel_tab] ~= "live",
-					strong = true,
-				})
+	if sel_tab ~= nil or selected ~= nil then
+		for _, o in if reviewing then due_list else done_list do
+			if obj_cy[o.id] ~= nil and (picked[o.id] or sel_tab ~= nil) then
+				add_edges(o)
 			end
 		end
 	end
@@ -1370,7 +1351,7 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 			el("div", { class = "ob-col ob-col-r", key = "r" }, right_kids),
 		}),
 	})
-	return { view = view, css = css, closed = closed, done_tabs = done_tabs, due = #due_list, selected_tab = sel_tab }
+	return { view = view, css = css, closed = closed, done_tabs = done_tabs, due = #due_list }
 end
 
 -- A segmented choice of the settings page: `options` are {value, label}; `act` takes the value.

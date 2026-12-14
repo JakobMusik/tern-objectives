@@ -7,6 +7,11 @@
 	font-size: 12.5px;
 	color: var(--t1);
 	max-width: 1200px;
+	--ob-ring: 1px;
+}
+/* A stronger outer ring identifies the action target without disturbing inset status marks. */
+[data-surface='plugin.tern.canvas'] .ob-root .ob-primary {
+	--ob-ring: 3px;
 }
 
 /* ---- graph frame: left column, gap with edge layers, right column ---- */
@@ -240,6 +245,12 @@
 	background: rgb(from var(--accent) r g b / 8%);
 }
 
+/* Shift-click must extend the node selection, not Tern's text selection between two labels. */
+[data-surface='plugin.tern.canvas'] .ob-root .ob-obj,
+[data-surface='plugin.tern.canvas'] .ob-root .ob-thead {
+	user-select: none;
+}
+
 /* ---- objective nodes ---- */
 [data-surface='plugin.tern.canvas'] .ob-root .ob-obj {
 	position: relative; /* the drop zones sit over it while a node is lifted */
@@ -253,7 +264,7 @@
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-obj.ob-sel {
 	border-color: var(--accent);
-	box-shadow: 0 0 0 1px var(--accent);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent);
 }
 /* Linked to the tab the graph was opened from, while nothing is selected (highlight-origin-tab-links
    D4): the origin row's accent and tint, with no ring, so it doesn't read as selected. Before the
@@ -274,11 +285,11 @@
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-obj.ob-sel.ob-att-wait {
 	border-color: var(--accent);
-	box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 2px var(--warn);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent), inset 0 0 0 2px var(--warn);
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-obj.ob-sel.ob-att-replied {
 	border-color: var(--accent);
-	box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 2px var(--ok);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent), inset 0 0 0 2px var(--ok);
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-obj-done {
 	opacity: 0.6;
@@ -791,24 +802,24 @@
    stay inside, as on a selected objective. An unlinked tab keeps its dashed border and grey fill. */
 [data-surface='plugin.tern.canvas'] .ob-root .ob-tab.ob-tsel {
 	border-color: var(--accent);
-	box-shadow: 0 0 0 1px var(--accent);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent);
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-tab.ob-tsel.ob-origin {
-	box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 1.5px var(--accent);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent), inset 0 0 0 1.5px var(--accent);
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-tab.ob-tsel.ob-tatt-wait {
 	border-color: var(--accent);
-	box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 2px var(--warn);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent), inset 0 0 0 2px var(--warn);
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-tab.ob-tsel.ob-tatt-replied {
 	border-color: var(--accent);
-	box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 2px var(--ok);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent), inset 0 0 0 2px var(--ok);
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-tab.ob-tsel.ob-origin.ob-tatt-wait {
-	box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 1.5px var(--accent), inset 0 0 0 3px var(--warn);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent), inset 0 0 0 1.5px var(--accent), inset 0 0 0 3px var(--warn);
 }
 [data-surface='plugin.tern.canvas'] .ob-root .ob-tab.ob-tsel.ob-origin.ob-tatt-replied {
-	box-shadow: 0 0 0 1px var(--accent), inset 0 0 0 1.5px var(--accent), inset 0 0 0 3px var(--ok);
+	box-shadow: 0 0 0 var(--ob-ring) var(--accent), inset 0 0 0 1.5px var(--accent), inset 0 0 0 3px var(--ok);
 }
 /* A tab Close in the question on show would close (mark-closing-tabs, D3): a red outline over the
    border. It takes no space, so heights and lines stay. It is drawn inside, since the canvas clips

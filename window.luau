@@ -109,7 +109,7 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 	if ev.owner ~= "objectives" then
 		return nil
 	end
-	App.action({ act = ev.act, value = ev.value }, cx)
+	App.action(ev, cx)
 	return true
 end)
 

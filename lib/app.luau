@@ -5,6 +5,7 @@
 local Agents = require("./agents")
 local Store = require("./store")
 local Model = require("./model")
+local Selection = require("./selection")
 local View = require("./view")
 local Surface = require("./surface")
 local Dates = require("./dates")
@@ -27,15 +28,9 @@ function M.on_keybinds(fn: () -> ())
 	reregister = fn
 end
 
--- The selected objective's id. A fresh open clears it; the reopen after one of the graph's pickers
--- keeps it (highlight-origin-tab-links, design D1).
-local selected: string? = nil
-
--- The selected tab's id (select-tab-nodes, design D1), never stored, like `selected`, and set or
--- cleared on its own: an objective and a tab can be selected together. A fresh open clears it, the
--- reopen after a picker or field keeps it, and `build` drops it once the right column no longer
--- shows the tab.
-local selected_tab: number? = nil
+-- Independent per-window selections. A picker return keeps both; a fresh open clears them.
+local objectives: Selection.Column<string> = Selection.new()
+local tab_picks: Selection.Column<number> = Selection.new()
 
 -- The search's text (search-and-tab-marks, design D1), never stored: a fresh open ends it, like the
 -- selection, and the reopen after one of the graph's pickers or fields keeps it.
@@ -121,14 +116,11 @@ local function build(cx: WindowCx): View.Built
 	local win = Model.read(cx, Surface.find(cx))
 	Store.refresh_snapshots(state, win.tabs :: any, win.key)
 	Store.save_sessions(state, {}, win.live)
-	if selected ~= nil and Store.find(state, selected) == nil then
-		selected = nil
-	end
-	-- The pin lasts only while its objective is the selected, open one (pin-new-objective, D2): this
+	-- The pin lasts only while its objective is the primary open one (pin-new-objective, D2): this
 	-- covers every click that changes the selection, Delete, marking done and other windows' changes.
 	if pinned ~= nil then
 		local p = Store.find(state, pinned)
-		if pinned ~= selected or p == nil or p.done then
+		if pinned ~= objectives.primary or p == nil or p.done then
 			pinned = nil
 		end
 	end
@@ -151,8 +143,8 @@ local function build(cx: WindowCx): View.Built
 	end
 	Details.begin(cx, state.agents)
 	local built = View.build(state, win, {
-		selected = selected,
-		selected_tab = selected_tab,
+		objective_picks = objectives,
+		tab_picks = tab_picks,
 		origin = origin,
 		today = Dates.today(),
 		kind = Details.type,
@@ -172,7 +164,6 @@ local function build(cx: WindowCx): View.Built
 	if built.due == 0 then
 		reviewing = false
 	end
-	selected_tab = built.selected_tab
 	if built.css ~= edges_css then
 		tern.css("edges", built.css)
 		edges_css = built.css
@@ -212,8 +203,8 @@ end
 function M.open(cx: WindowCx, keep_origin: boolean?)
 	if not keep_origin then
 		drop_undo()
-		selected = nil
-		selected_tab = nil
+		Selection.only(objectives, nil)
+		Selection.only(tab_picks, nil)
 		search = nil
 		moving = nil
 		held = nil
@@ -293,7 +284,7 @@ local function new_objective(cx: WindowCx, tab: number?, facts: Model.Tab?, wind
 		if id == nil then
 			cx2:toast("error", "An objective needs a title")
 		elseif tab == nil then
-			selected = id
+			Selection.only(objectives, id)
 			pinned = id
 		else
 			cx2:toast("success", "Objective created for this tab")
@@ -330,7 +321,7 @@ local function ask_search(cx: WindowCx)
 				search = nil
 			else
 				search = q
-				selected = nil
+				Selection.only(objectives, nil)
 			end
 		end
 		finish(cx2, true)
@@ -889,6 +880,7 @@ end
 -- ⌥⇧R: the Rename field for the selected objective, while the graph is shown over this tab. A plugin
 -- key runs wherever focus is, whatever `available` says, so without both it says what it needs.
 function M.rename_selected(cx: WindowCx)
+	local selected = objectives.primary
 	local o = if selected ~= nil then Store.find(Store.read(), selected) else nil
 	if o == nil or Surface.here(cx) == nil then
 		cx:toast("info", "Select an objective in the graph to rename it")
@@ -899,14 +891,12 @@ end
 
 -- Whether the palette lists the rename command: an objective is selected in a graph shown here.
 function M.can_rename(cx: WindowCx): boolean
-	return selected ~= nil and Surface.here(cx) ~= nil
+	return objectives.primary ~= nil and Surface.here(cx) ~= nil
 end
 
 -- ---- clicks ----
 
-export type Action = { act: string, value: string? }
-
-function M.action(ev: Action, cx: WindowCx)
+function M.action(ev: CanvasAction, cx: WindowCx)
 	local act, value = ev.act, ev.value or ""
 	-- Any click ends a question asked in place; the answers act on the one they answer (D4).
 	local asked = confirm
@@ -930,21 +920,22 @@ function M.action(ev: Action, cx: WindowCx)
 	end
 	-- Set by verbs whose own flow draws the graph later, or closes it.
 	local later = false
-	if act == "sel" then
-		selected = if selected == value then nil else value
+	local shift = ev.mods ~= nil and table.find(ev.mods, "shift") ~= nil
+	local meta = ev.mods ~= nil and table.find(ev.mods, "meta") ~= nil
+	-- A modified title click selects the card. Child controls keep their own verbs.
+	if act == "sel" or (act == "ren" and (shift or meta)) then
+		Selection.click(objectives, value, shift, meta)
 	elseif act == "tsel" then
-		-- A tab's header, or a closed or other-window tab's row (select-tab-nodes, D1, D6). It keeps the
-		-- selected objective, so one of its tabs can show the other objectives leading into it.
 		local tab = tonumber(value)
 		if tab ~= nil then
-			selected_tab = if selected_tab == tab then nil else tab
+			Selection.click(tab_picks, tab, shift, meta)
 		end
 	elseif act == "bg" then
-		if selected == nil and selected_tab == nil and not had_undo and not was_moving and asked == nil and not was_held then
+		if objectives.primary == nil and tab_picks.primary == nil and not had_undo and not was_moving and asked == nil and not was_held then
 			return
 		end
-		selected = nil
-		selected_tab = nil
+		Selection.only(objectives, nil)
+		Selection.only(tab_picks, nil)
 	elseif act == "lift" then
 		-- The grip lifts its node; the lifted node's grip puts it back. A move works on the stored
 		-- order, so any lift ends the pin (pin-new-objective, D2).
@@ -976,9 +967,6 @@ function M.action(ev: Action, cx: WindowCx)
 		-- Undo (review design D7; custom-order-and-direct-controls D3).
 		local saved = Store.remove(value)
 		if saved ~= nil then
-			if selected == value then
-				selected = nil
-			end
 			offer_undo("Removed “" .. saved.record.title .. "”", saved)
 		elseif Store.find(Store.read(), value) == nil then
 			toast_gone(cx)
@@ -1034,7 +1022,7 @@ function M.action(ev: Action, cx: WindowCx)
 		end
 	elseif act == "reopen" then
 		-- A done objective's box (reopen-done-objectives, D1): selected, so its bar asks.
-		selected = value
+		Selection.only(objectives, value)
 		confirm = { kind = "reopen", id = value, where = "bar" }
 	elseif act == "rkeep" or act == "rreset" then
 		-- The bar's answers reopen it, last in the list and still selected (D2); no Undo.
@@ -1093,6 +1081,7 @@ function M.action(ev: Action, cx: WindowCx)
 		-- The search chip's ×.
 		search = nil
 	elseif act == "link" then
+		local selected = objectives.primary
 		local tab = tonumber(value)
 		if selected == nil or tab == nil then
 			return
