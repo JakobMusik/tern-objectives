@@ -12,7 +12,7 @@ export type Edge = {
 	to: number, -- tab header centre y
 	priority: number, -- 0..3
 	done: boolean, -- a done objective's line, drawn in Layout.done_color (linked-section D4)
-	dashed: boolean, -- closed or elsewhere tab
+	dashed: boolean, -- closed or elsewhere tab, or a completed link to a selected tab
 	strong: boolean, -- either endpoint selected, or highlighted from the origin
 }
 

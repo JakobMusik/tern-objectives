@@ -48,6 +48,18 @@ Use the existing `ob-sel` and `ob-tsel` rings for membership. When a column has 
 
 In the existing link traversal, a shown link is strong if either endpoint is selected. Emit links from a listed done or review objective only when strong. Test membership by ID; do not draw a second copy from the tab side or scan every link for every selected tab. Preserve origin highlighting for open objectives only when nothing is selected outside review. Reuse `Edges.build` for stacking, dashes and fading only when a strong line exists. `Layout` still counts one action bar, not one per selected objective.
 
+### D6. Reveal completed connections without saving a fold change
+
+A selected tab is itself sufficient to keep a linked closed tab listed in scope. Before reconciling objective selections, check the filtered Done list for a link to any in-scope selected tab. If one exists, show the **whole** group in its usual order, not just matches. Use the same effective fold for the caret, sort button, range order, batch eligibility and drawing. Review mode retains only its due list. A manual fold takes precedence until another tab selection click. A manual open persists as usual. Neither selecting nor clearing tabs writes the preference.
+
+Reuse the closed-tab dash pattern for a green line ending at a selected tab, even when its objective is also selected. Other live links keep their existing style. The origin alone cannot open Done.
+
+### D7. Deliver dense selections in order
+
+Each tab carries a menu row for every open objective, and selecting an objective adds link bars and can bring back many closed tabs. The lines themselves are a separate CSS sheet. The [canvas API](https://docs.stencil.so/tern/reference/api-window.html#canvas-cx) limits each encoded change to 256 KiB and addresses `set` replacements by paths below the root (`tern.d.luau:1685–1699,1798–1808`). In isolated Tern 1.0.0 (02e75c1), `open` plus two keyed patches produced a 362,120-byte view in order, as did replacing the view and patching in reverse order. A third batch of 900 nodes crossing 2,000 total failed even though the batch was only 73,199 bytes.
+
+Keep a single change for a small graph. For a large one, establish the order in the root view, then replace keyed rows in bounded batches in the same handler. Do not rely on map insertion order, truncate the context menus or omit off-screen connections. Check the assembled node limit before sending anything; when Tern cannot hold the tree, give the user a way to narrow it rather than displaying a partial graph. Look up canvases by metadata, not by copying their contents on every heartbeat.
+
 ## Risks / Trade-offs
 
 - **Version and modifier handling.** The local CLI reports 0.9.54; the project's target is 0.9.11. Actual modified clicks on card text and headers are unverified. → Check both modifiers with real hit-testing in an isolated fixture; record the version. If either is consumed, stop and revisit the gesture before proceeding. A synthetic event would not prove delivery.
@@ -56,4 +68,4 @@ In the existing link traversal, a shown link is strong if either endpoint is sel
 
 ## Migration Plan
 
-No store or settings migration. The plugin version moves from 0.33.0 to 0.34.0 for the new gestures. Reverting the plugin restores single selection without converting user data.
+No store or settings migration. Version 0.34.0 introduced the gestures. Version 0.36.0 builds on 0.35.0's batch controls; rolling back restores the previous display without converting user data.

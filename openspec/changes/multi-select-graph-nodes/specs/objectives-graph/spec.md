@@ -76,6 +76,17 @@ Selections SHALL follow nodes across sorting, live refreshes and returns from fi
 - **WHEN** several nodes in both columns are selected and the user creates a new objective in the graph, then clicks a done objective's box
 - **THEN** first only the new objective is selected on the left, then only the done objective with its reopen question, and the selected tabs stay selected
 
+### Requirement: Dense graph updates
+Opening or changing a selection SHALL keep the entire graph usable when the cards and their menus together exceed 256 KiB but fit in Tern's canvas. The graph SHALL keep its ordering, menu choices and click targets. When the whole graph exceeds Tern's 2,000-element limit it SHALL explain how to narrow the view instead of displaying a partial graph.
+
+#### Scenario: Many linked tabs
+- **WHEN** an objective links 50 tabs, each with a menu of 40 open objectives with long titles, and the user selects it, extends the selection, then clicks a tab header
+- **THEN** all 50 linked tabs are present once, their link bars and right-click menu choices work, both columns retain the requested selections and no canvas error appears
+
+#### Scenario: Beyond the element limit
+- **WHEN** the graph would need more than 2,000 canvas elements
+- **THEN** the graph explains the limit and the user can narrow the view without losing any stored objectives or links
+
 ## MODIFIED Requirements
 
 ### Requirement: Selection
@@ -278,7 +289,7 @@ A closed tab that only done objectives link SHALL NOT show in the right column, 
 ### Requirement: Link lines
 For each link between a shown open objective and a tab shown in the right column, a line SHALL join the two nodes. A shown done objective SHALL have lines only for links touching a selected node, in review mode too. Each line SHALL be:
 - coloured by the objective's priority, or green (`#30a46c`) for a done objective;
-- drawn dashed when the tab is closed or elsewhere;
+- drawn dashed when the tab is closed or elsewhere, or when a done objective links a selected tab;
 - ending at the nodes' edges, at any graph width from 360 to 1600 pixels.
 
 #### Scenario: Alignment at two widths
@@ -306,15 +317,10 @@ For each link between a shown open objective and a tab shown in the right column
 - **THEN** the three links from A and B are thick, each drawn once, while the link from C is faded
 
 ### Requirement: Done objectives group
-Clicking an open objective's done box SHALL mark it done. Done objectives SHALL leave the open list and gather in a "Done (n)" group at the bottom of the left column:
-- the group is collapsed by default and opens or closes on click;
-- inside it, objectives are ordered as "Done group sorting" says;
-- a done objective draws lines only to selected tabs unless it is selected itself (see “Link lines”).
-
-Clicking a done objective's box SHALL ask whether to reopen it ("Reopening a done objective").
+Clicking an open objective's box SHALL mark it done and move it into “Done (n)” below the open list, ordered as in “Done group sorting”. Done SHALL start folded and toggle on click, with the temporary expansion described in “Selected tab's links”. A done objective SHALL show links only to selected tabs unless selected itself. Its box SHALL ask whether to reopen it (“Reopening a done objective”).
 
 #### Scenario: Marking done
-- **WHEN** the user clicks the done box of a linked open objective that is not selected
+- **WHEN** no tab is selected and the user clicks the done box of a linked open objective that is not selected
 - **THEN** it moves into the Done group, the count goes up by one, and its lines are gone
 
 #### Scenario: Box of a done objective
@@ -322,7 +328,7 @@ Clicking a done objective's box SHALL ask whether to reopen it ("Reopening a don
 - **THEN** it stays in the Done group, the count is unchanged, the kv dump shows it still done, and its action bar asks whether to reopen it
 
 ### Requirement: Selected tab's links
-With any selection, each shown link touching a selected objective or selected tab SHALL be thick and drawn over the others. Other lines SHALL fade to about a quarter strength only if a thick line is shown. Unselected listed objectives linked to any selected tab SHALL show the accent border and tint, including done and review objectives. Selected objectives SHALL keep their rings without the tint. Selecting tabs SHALL NOT move nodes.
+Links touching selected nodes SHALL be thick and on top, fading other lines to a quarter strength only while any thick line shows. Selected tabs SHALL tint linked unselected objectives without reordering nodes. Completed links to those tabs SHALL be dashed green, even in review. Outside review, any such match SHALL temporarily open the full filtered Done group. A manual fold SHALL win until the next tab selection click.
 
 #### Scenario: Open objectives
 - **WHEN** open objectives "Fix login bug" and "Speed up search" link tab "Server", "Fix login bug" also links "Benchmarks", "Write slides" links only "Guides", the graph was opened from "Guides", and the user selects "Server"
@@ -334,15 +340,31 @@ With any selection, each shown link touching a selected objective or selected ta
 
 #### Scenario: Done objective in the open Done group
 - **WHEN** done objective "Set up CI" links "Server" and "Benchmarks", the Done group is open, and the user selects "Server"
-- **THEN** a thick green line joins "Set up CI" to "Server", ending within 2 pixels of both vertical centres, "Set up CI" is tinted, and no line joins it to "Benchmarks"
+- **THEN** a thick dashed green line joins "Set up CI" to "Server", ending within 2 pixels of both vertical centres, "Set up CI" is tinted, and no line joins it to "Benchmarks"
 
 #### Scenario: Done group folded
-- **WHEN** the Done group is folded and the user selects "Server"
-- **THEN** no green line shows
+- **WHEN** Done is folded, "Set up CI" links "Server", "Write guide" does not, and the user selects "Server"
+- **THEN** both completed objectives appear in Done order, only "Set up CI" is tinted with a dashed green line to "Server", and the saved fold stays closed
+
+#### Scenario: Temporary expansion ends
+- **WHEN** Done is folded, only "Server" has completed links, and the user selects "Docs", adds "Server" with ⌘-click and then removes "Server"
+- **THEN** Done opens only while "Server" is selected, and "Docs" stays selected throughout
+
+#### Scenario: Manual fold and reopen
+- **WHEN** selecting "Server" opens Done, the user clicks Done to fold it, clicks Done again to open it and then clears the selection
+- **THEN** the fold hides the completed links, reopening restores them, and the group remains open after clearing
+
+#### Scenario: Filtered completed link
+- **WHEN** a tag filter hides the only done objective linked to "Server", Done is folded, and the user selects "Server"
+- **THEN** Done stays folded until the filter is cleared
+
+#### Scenario: Both ends selected
+- **WHEN** selected done objective X links live A and B, open Y links A, and the user selects A
+- **THEN** X's line to A is dashed green and drawn once, X's line to B stays solid green and Y's line to A stays solid in its priority colour
 
 #### Scenario: Review mode
 - **WHEN** review mode lists done objectives "Set up CI" and "Restyle the docs site", only "Set up CI" links "Server", and the user selects "Server"
-- **THEN** a thick green line joins "Set up CI" to "Server", ending within 2 pixels of both vertical centres, "Set up CI" is tinted, and no line joins "Restyle the docs site"
+- **THEN** a thick dashed green line joins "Set up CI" to "Server", ending within 2 pixels of both vertical centres, "Set up CI" is tinted, and no line joins "Restyle the docs site"
 
 #### Scenario: Tab no objective links
 - **WHEN** the user selects a tab no listed objective links
@@ -354,7 +376,7 @@ With any selection, each shown link touching a selected objective or selected ta
 
 #### Scenario: Two tabs in review mode
 - **WHEN** due objective X links A, B and C, due Y links C, review mode lists both, and the user selects A and ⌘-clicks B
-- **THEN** X is tinted, Y is not, and only the two thick green lines from X to A and B are shown
+- **THEN** X is tinted, Y is not, and only the two thick dashed green lines from X to A and B are shown
 
 #### Scenario: Primary and other selections marked together
 - **WHEN** the user selects two objectives and two tabs, including the origin tab and a tab marked “needs you”, in light and dark appearances

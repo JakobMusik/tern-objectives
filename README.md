@@ -59,7 +59,9 @@ Click beside an objective's title or on a tab's header to select it. A plain cli
 
 The first node you select in each column is the **primary**, marked by a thicker ring. If you remove it, the first remaining selection in that column takes its place. Only the primary objective gets the action bar, ⌥⇧R, the **Linked to** section and the tabs' **＋ Link** or **× Unlink** buttons. Each objective's link icon targets the primary tab, or the tab you opened the graph from if no tab is selected.
 
-Every line touching a selected node stands out. Unselected objectives linked to any selected tab are tinted, including listed done objectives. With nothing selected outside review mode, the graph highlights the opening tab's links to open objectives instead.
+Every line touching a selected node stands out. Unselected objectives linked to a selected tab are tinted. **Dashed green lines** connect selected tabs to completed objectives. If a selected tab has completed work, the whole **Done** group opens temporarily, respecting your filters. Clear the selection to return to the previous fold, or click **Done** to fold it yourself. In review mode, only due objectives are shown. With nothing selected outside review mode, the graph highlights the opening tab's links to open objectives instead.
+
+Large graphs can span several canvas updates. If the graph exceeds Tern's separate 2,000-element limit, use **Search**, **This session**, **Fold Done** or **Clear selection** to narrow it. These controls don't delete objectives or links.
 
 ### Acting on several objectives
 

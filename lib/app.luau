@@ -31,6 +31,7 @@ end
 -- Independent per-window selections. A picker return keeps both; a fresh open clears them.
 local objectives: Selection.Column<string> = Selection.new()
 local tab_picks: Selection.Column<number> = Selection.new()
+local done_folded = false
 
 -- The search's text (search-and-tab-marks, design D1), never stored: a fresh open ends it, like the
 -- selection, and the reopen after one of the graph's pickers or fields keeps it.
@@ -151,6 +152,7 @@ local function build(cx: WindowCx): View.Built
 	local built = View.build(state, win, {
 		objective_picks = objectives,
 		tab_picks = tab_picks,
+		done_folded = done_folded,
 		origin = origin,
 		today = Dates.today(),
 		kind = Details.type,
@@ -216,6 +218,7 @@ function M.open(cx: WindowCx, keep_origin: boolean?)
 		drop_undo()
 		Selection.only(objectives, nil)
 		Selection.only(tab_picks, nil)
+		done_folded = false
 		search = nil
 		moving = nil
 		held = nil
@@ -964,6 +967,7 @@ function M.action(ev: CanvasAction, cx: WindowCx)
 		local tab = tonumber(value)
 		if tab ~= nil then
 			Selection.click(tab_picks, tab, shift, meta)
+			done_folded = false
 		end
 	elseif act == "bg" then
 		if objectives.primary == nil and tab_picks.primary == nil and not had_undo and not was_moving and asked == nil and not was_held then
@@ -971,6 +975,7 @@ function M.action(ev: CanvasAction, cx: WindowCx)
 		end
 		Selection.only(objectives, nil)
 		Selection.only(tab_picks, nil)
+		done_folded = false
 	elseif act == "batch_complete" or act == "batch_delete" or act == "batch_remove" then
 		local shown = batch
 		if shown ~= nil then
@@ -1188,8 +1193,14 @@ function M.action(ev: CanvasAction, cx: WindowCx)
 			return true
 		end)
 	elseif act == "donegrp" then
+		-- The group may be open just for a tab selection while the saved fold is still closed.
+		local open = value == "open"
+		done_folded = not open and tab_picks.primary ~= nil
 		Store.set_view(function(v)
-			v.done_open = not v.done_open
+			if v.done_open == open then
+				return false
+			end
+			v.done_open = open
 			return true
 		end)
 	elseif act == "page" then

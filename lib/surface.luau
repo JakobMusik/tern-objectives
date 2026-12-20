@@ -5,6 +5,8 @@
 -- A glimpse that loses focus to a programmatic focus change docks into its tab as a split, so jumps
 -- close the graph first, and only an undocked glimpse in the current tab is reused.
 
+local View = require("./view")
+
 local OWNER = "objectives"
 local TITLE = "Objectives"
 local ABOUT = "Objectives graph: objectives on the left, tabs on the right. Clicks select, edit, link and jump."
@@ -46,19 +48,14 @@ function M.find(cx: WindowCx): number?
 		looked = true
 		drop_old_block(cx)
 	end
-	if pane_id ~= nil then
-		local info = cx.canvas:get(pane_id)
-		if info ~= nil and info.owner == OWNER then
-			return pane_id
-		end
-		pane_id = nil
-	end
+	-- get() would copy the whole graph, including every tab menu, on every heartbeat.
 	for _, info in cx.canvas:list() do
 		if info.owner == OWNER then
 			pane_id = info.pane
 			return info.pane
 		end
 	end
+	pane_id = nil
 	return nil
 end
 
@@ -101,13 +98,99 @@ function M.here(cx: WindowCx): number?
 	return nil
 end
 
+-- The node limit applies to the assembled tree, the byte limit to each change. Leave room
+-- under 256 KiB for the open/set envelope and Tern's wire encoding (selection design D7).
+local MAX_BYTES = 248 * 1024
+local MAX_NODES = 2000
+type Patch = { [string]: Node | false }
+
+local function node_count(node: Node): number
+	local n = 1
+	if node.c ~= nil then
+		for _, child in node.c do
+			n += node_count(child)
+		end
+	end
+	return n
+end
+
+-- Keep as much as fits in the initial view. Each deferred subtree leaves its key in place:
+-- a set map has no insertion order, so appending siblings from it would scramble the columns.
+local function prepare(view: Node): (Node, { Patch }?)
+	if node_count(view) > MAX_NODES then
+		return View.limit("This graph exceeds Tern's 2,000-element limit."), nil
+	end
+	local bytes = #tern.json.encode(view)
+	if bytes <= MAX_BYTES then
+		return view, nil
+	end
+	local patches: { Patch } = {}
+	local used = MAX_BYTES
+	local function split(node: Node, prefix: string)
+		local kids = node.c
+		if kids == nil then
+			return
+		end
+		for i = #kids, 1, -1 do
+			if bytes <= MAX_BYTES then
+				break
+			end
+			local child = kids[i]
+			local key = if child.p ~= nil then child.p.key else nil
+			if key == nil or string.find(key, ".", 1, true) then
+				continue
+			end
+			local path = prefix .. key
+			local size = #tern.json.encode(child)
+			local entry = size + #path + 4 -- quoted path, colon, comma
+			if entry > MAX_BYTES then
+				split(child, path .. ".")
+			else
+				if used + entry > MAX_BYTES then
+					table.insert(patches, {})
+					used = 0
+				end
+				patches[#patches][path] = child
+				used += entry
+				local slot: Node = { k = "el", p = { tag = "div", key = key } }
+				kids[i] = slot
+				bytes += #tern.json.encode(slot) - size
+			end
+		end
+	end
+	split(view, "")
+	if bytes > MAX_BYTES then
+		return View.limit("A single graph item exceeds Tern's canvas update limit."), nil
+	end
+	return view, patches
+end
+
+local function draw(cx: WindowCx, pane: number?, view: Node): (number?, string?)
+	local root, patches = prepare(view)
+	if pane == nil then
+		local id, err = cx.canvas:open({ title = TITLE, view = root, about = ABOUT, how = "glimpse" })
+		if id == nil then
+			return nil, err
+		end
+		pane = id
+	else
+		cx.canvas:set(pane, { view = root })
+	end
+	if patches ~= nil then
+		for _, patch in patches do
+			cx.canvas:set(pane, { set = patch })
+		end
+	end
+	return pane, nil
+end
+
 -- Hands a new view to the shown graph without focusing it; false when there is none.
 function M.update(cx: WindowCx, view: Node): boolean
 	local pane = M.find(cx)
 	if pane == nil then
 		return false
 	end
-	cx.canvas:set(pane, { view = view })
+	draw(cx, pane, view)
 	return true
 end
 
@@ -121,7 +204,7 @@ function M.show(cx: WindowCx, view: Node): (number?, string?)
 		return here, nil
 	end
 	M.close(cx)
-	local pane, err = cx.canvas:open({ title = TITLE, view = view, about = ABOUT, how = "glimpse" })
+	local pane, err = draw(cx, nil, view)
 	if pane == nil then
 		return nil, err or "This session's machine can't show the graph."
 	end

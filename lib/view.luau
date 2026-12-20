@@ -20,6 +20,8 @@ export type Confirm = { kind: string, id: string?, where: string?, targets: Stor
 export type Ui = {
 	objective_picks: Selection.Column<string>,
 	tab_picks: Selection.Column<number>,
+	-- A manual fold overrides temporary expansion until the next tab selection click.
+	done_folded: boolean,
 	-- The pane the graph was opened from (design P5).
 	origin: number?,
 	today: Dates.Day,
@@ -82,6 +84,19 @@ local function span(class: string, text: string, extra: { [string]: any }?): Nod
 		end
 	end
 	return el("span", props)
+end
+
+-- A canvas that cannot hold the assembled graph still needs working ways to narrow it.
+function M.limit(reason: string): Node
+	return el("div", { class = "ob-root", key = "root" }, {
+		el("div", { class = "ob-head", key = "head" }, {
+			span("ob-btn ob-btn-primary ob-searchbtn", "Search", { key = "search", actions = { click = "search=" } }),
+			span("ob-btn ob-btn-quiet", "This session", { key = "session", actions = { click = "scope=session" } }),
+			span("ob-btn ob-btn-quiet", "Fold Done", { key = "fold", actions = { click = "donegrp=fold" } }),
+			span("ob-btn ob-btn-quiet", "Clear selection", { key = "clear", actions = { click = "bg=" } }),
+		}),
+		el("div", { class = "ob-limit", key = "limit", text = reason .. " Narrow the view to show fewer nodes." }),
+	})
 end
 
 -- A mark's chip (attention-marks-and-titles D3), first on its node's second line; the tooltip names
@@ -772,6 +787,22 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 			end
 		end
 	end
+	-- A selected closed tab keeps itself listed, so we can resolve this before we know which
+	-- other closed tabs to retain for selected objectives. Never change the stored fold here.
+	local done_open = view_state.done_open
+	if not done_open and not reviewing and not ui_state.done_folded and tab_picks.primary ~= nil then
+		for _, o in done_list do
+			for _, tab in o.tabs do
+				if Selection.has(tab_picks, tab) and (view_state.scope == "all" or in_session[tab]) then
+					done_open = true
+					break
+				end
+			end
+			if done_open then
+				break
+			end
+		end
+	end
 	-- Resolve the primary before grouping tabs or drawing any controls. A folded Done group and
 	-- objectives outside this review list aren't range targets (multi-select-graph-nodes, D3).
 	local picked: { [string]: Store.Objective } = {}
@@ -784,7 +815,7 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 			end
 		end
 		collect(if reviewing then due_list else open_list)
-		if not reviewing and view_state.done_open then
+		if not reviewing and done_open then
 			collect(done_list)
 		end
 	end
@@ -1007,20 +1038,21 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 		local first = Layout.first(left)
 		Layout.add_group(left)
 		local row: { Node } = {
-			span("ob-caret", if view_state.done_open then "▾" else "▸", { key = "caret" }),
+			span("ob-caret", if done_open then "▾" else "▸", { key = "caret" }),
 			span("ob-gtext", string.format("Done (%d)", #done_list), { key = "text" }),
 		}
 		-- While open, the row ends in the Done group's sort button (done-sort-button, design D3); its
 		-- click runs instead of the row's.
-		if view_state.done_open then
+		if done_open then
 			local dsort = DSORTS[state.settings.done_sort] or DSORTS.priority
 			table.insert(row, el("span", { class = "ob-btn ob-btn-quiet ob-sortbtn ob-dsortbtn", key = "sort", title = dsort.tip, actions = { click = "setdsort=" .. dsort.next } }, {
 				{ k = "icon", p = { name = "swap" } } :: any,
 				span("ob-sortt", dsort.label, { key = "t" }),
 			}))
 		end
-		table.insert(left_kids, el("div", { class = "ob-group ob-donegrp" .. first, key = "donegrp", actions = { click = "donegrp=" } }, row))
-		if view_state.done_open then
+		local toggle = if done_open then "donegrp=fold" else "donegrp=open"
+		table.insert(left_kids, el("div", { class = "ob-group ob-donegrp" .. first, key = "donegrp", actions = { click = toggle } }, row))
+		if done_open then
 			for _, o in done_list do
 				add_node(o)
 			end
@@ -1259,7 +1291,7 @@ function M.build(state: Store.State, win: Model.Window, ui_state: Ui): Built
 					to = to,
 					priority = o.priority,
 					done = o.done,
-					dashed = status_of[tab] ~= "live",
+					dashed = status_of[tab] ~= "live" or (o.done and picked_tabs[tab] == true),
 					strong = strong,
 				})
 			end
